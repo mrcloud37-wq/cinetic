@@ -343,7 +343,15 @@ class Captions:
             if not last <= c["first"] < c["stop"]:
                 raise ValueError(f"Lines overlap or run backwards at {c['text']!r}.")
             last = c["stop"]
-            self.runs.append(lt.caption(font, c["text"], frame=frame, size=size, y=y, axes=axes))
+            # caption checks the face, size and width. One baseline then holds for every line.
+            run = lt.caption(font, c["text"], frame=frame, size=size, y=y, axes=axes)
+            w, h = frame
+            px = size * min(frame) / 1080
+            run = lt.shape(font, c["text"], axes=lt.check_face(font, axes)).place(
+                px, run.left, round(h * y + 0.36 * px))
+            if not run.fits((0.09 * w, 0.08 * h, 0.91 * w, 0.92 * h)):
+                raise ValueError(f"{c['text']!r} leaves the safe area. Move the line inward.")
+            self.runs.append(run)
 
     def state(self, frame):
         """(line, spoken word) for a frame number, or None. Pixels change only with the state."""

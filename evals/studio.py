@@ -372,6 +372,9 @@ def check_voice(root, cli, font):
     cli("voice.py", "burn", "grey.mp4", "captions/captions.json", "--font", font, "--accent", "FFD400",
         "--out", "captioned.mp4")
     saved = json.loads((root / "captions/captions.json").read_text(encoding="utf-8"))["lines"]
+    art = voice.Captions(font, saved, frame=(360, 640), size=56)
+    assert len({r.baseline for r in art.runs}) == 1
+    assert all(abs((r.ink[0] + r.ink[2]) / 2 - 180) < 0.1 for r in art.runs)
     movie, count = cv2.VideoCapture(str(root / "captioned.mp4")), 0
     while True:
         ok, image = movie.read()
