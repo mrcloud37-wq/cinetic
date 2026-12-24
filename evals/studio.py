@@ -40,6 +40,7 @@ FILES = (
     "scripts/stage.py",
     "scripts/study.py",
     "scripts/tempo.py",
+    "scripts/voice.py",
 )
 
 
@@ -276,6 +277,114 @@ def check_motion_tools(root, cli):
     assert tempo.analyze(path, tail=.1)["frames"] == fx_preview.FRAMES
 
 
+def check_voice(root, cli, font):
+    """Word times, single lines, subtitle files, ducking and a burned movie."""
+    import cv2
+    import numpy as np
+    import stage as st
+    import voice
+
+    # Bursts of tone stand in for speech. Pauses follow the punctuation.
+    text = "[warmly] Name your price, then wait. Drivers nearby answer — you choose."
+    words = voice.script_words(text)
+    assert words == ["Name", "your", "price,", "then", "wait.", "Drivers", "nearby", "answer —",
+                     "you", "choose."]
+    truth, sound, at = [], np.zeros(48000 * 8, "f4"), 0.4
+    for w in words:
+        length = 0.06 * (len(voice._key(w)) + 1.5)
+        truth.append((w.split()[0], at, at + length))
+        a, b = round(at * 48000), round((at + length) * 48000)
+        sound[a:b] = 0.3 * np.sin(np.arange(b - a) * 0.03)
+        at += length + (0.5 if w[-1] in ".,—" else 0)
+    take = root / "take.wav"
+    with wave.open(str(take), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(48000)
+        f.writeframes((sound * 32767).astype("<i2").tobytes())
+
+    guess = voice.align(text, take)
+    assert guess["source"] == "estimated"
+    for w, (_, a, b) in zip(guess["words"], truth):
+        assert abs(w["start"] - a) < 0.04 and abs(w["end"] - b) < 0.04, (w, a, b)
+
+    # Both services and both ElevenLabs layouts lead to the same times.
+    whisper = {"segments": [{"words": [{"word": " " + w, "start": a, "end": b} for w, a, b in truth]}]}
+    chars, starts, ends = list("[warmly]"), [0.0] * 8, [0.1] * 8
+    for w, a, b in truth:
+        chars += [" ", *w]
+        starts += [a] * (len(w) + 1)
+        ends += [a] + [b] * len(w)
+    eleven = {"alignment": {"characters": chars, "character_start_times_seconds": starts,
+                            "character_end_times_seconds": ends}}
+    exact = voice.align(text, take, whisper)
+    assert exact == voice.align(text, take, eleven)
+    assert exact["source"] == "measured" and not exact["differences"]
+
+    # The approved spelling stays on screen. Report a different, missing or extra word.
+    rows = whisper["segments"][0]["words"]
+    rows[0] = {**rows[0], "word": "Set"}
+    del rows[6]
+    noisy = voice.align(text, take, whisper)
+    assert [w["text"] for w in noisy["words"]] == words
+    assert [(d["script"], d["heard"]) for d in noisy["differences"]] == [("Name", "Set"), ("nearby", "")]
+    edges = [w["start"] for w in noisy["words"]]
+    assert edges == sorted(edges) and all(w["end"] > w["start"] for w in noisy["words"])
+    for wrong in ({}, {"words": [{"word": "Unrelated", "start": 0, "end": 1}]},
+                  {"words": [{"word": "Name"}]}):
+        try:
+            voice.align(text, take, wrong)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted {wrong}")
+
+    lines = voice.cues(exact["words"], 30, start=0.5, longest=26)
+    assert " ".join(c["text"] for c in lines) == " ".join(words)
+    assert lines[0]["first"] == round(0.9 * 30) and lines[0]["text"] == "Name your price,"
+    assert all(len(c["text"]) <= 26 and c["first"] < c["stop"] for c in lines)
+    assert all(a["stop"] <= b["first"] for a, b in zip(lines, lines[1:]))
+    assert "00:00:00,900 --> " in voice.subtitles(lines, 30)
+    sample = [{"text": "A < B & C", "first": 0, "stop": 60, "words": [0], "parts": ["A < B & C"]}]
+    assert "A &lt; B &amp; C" in voice.subtitles(sample, 60, "vtt")
+
+    bed = voice.under(str(take), 0, 7, [{"start": 2, "end": 3}], dip=12)
+    plain = st._slice(str(take), 0, 7)
+    i = int(np.argmax(np.abs(plain[96000:144000, 0]))) + 96000
+    assert abs(20 * np.log10(bed[i, 0] / plain[i, 0]) + 12) < 0.01
+    assert np.array_equal(bed[:80000], plain[:80000])
+
+    # Burn over grey. Only the line may change, only while it is up.
+    (root / "copy.txt").write_text(text, encoding="utf-8")
+    (root / "timing.json").write_text(json.dumps(eleven), encoding="utf-8")
+    cli("voice.py", "time", "copy.txt", "take.wav", "--timing", "timing.json", "--fps", "30",
+        "--frame", "360x640", "--font", font, "--out", "captions")
+    base = root / "grey.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=0x606060:s=360x640:r=30:d=7",
+                    "-i", str(take), "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-t", "7",
+                    str(base)], check=True)
+    cli("voice.py", "burn", "grey.mp4", "captions/captions.json", "--font", font, "--accent", "FFD400",
+        "--out", "captioned.mp4")
+    saved = json.loads((root / "captions/captions.json").read_text(encoding="utf-8"))["lines"]
+    movie, count = cv2.VideoCapture(str(root / "captioned.mp4")), 0
+    while True:
+        ok, image = movie.read()
+        if not ok:
+            break
+        spread = np.ptp(image.astype(int), axis=(1, 2))
+        shown = any(c["first"] <= count < c["stop"] for c in saved)
+        assert (spread[460:565].max() > 60) == shown, count
+        assert spread[:440].max() < 12 and spread[590:].max() < 12
+        count += 1
+    movie.release()
+    assert count == 210
+    for again in (("time", "copy.txt", "take.wav", "--out", "captions"),
+                  ("burn", "grey.mp4", "captions/captions.json", "--font", font, "--out", "captioned.mp4")):
+        p = subprocess.run([sys.executable, "-B", root / SKILL.name / "scripts/voice.py", *again],
+                           cwd=root, capture_output=True)
+        assert p.returncode == 1, "An existing output could be overwritten."
+
+
 def exercise(root, font):
     import numpy as np
 
@@ -297,6 +406,8 @@ def exercise(root, font):
         )
 
     check_motion_tools(root, cli)
+    print("Checking narration timing and captions")
+    check_voice(root, cli, font)
     print("Checking shaped title motion, matched pixels and script intervals")
     line = kt.title(font, "Take it or leave it", size=118)
     groups = kt.Phrase(line, ["Take it", "or", "leave it"])
@@ -453,7 +564,7 @@ def exercise(root, font):
     assert "/*SCRIPT_DATA*/" not in content
 
     print("Checking the offline catalog and the lettering tools")
-    for name in ("listen.py", "sound.py", "rhythm.py", "lettering.py", "review.py", "study.py"):
+    for name in ("listen.py", "sound.py", "rhythm.py", "lettering.py", "review.py", "study.py", "voice.py"):
         assert "usage" in cli(name, "--help").lower()
     options = cli("sound.py", "suggest", "music", "--avoid", "Cold Funk", "--shortlist", "3")
     assert "Cold Funk" not in options

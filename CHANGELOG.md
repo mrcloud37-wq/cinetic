@@ -8,6 +8,10 @@ Versions 0.1.0 to 0.5.0 were development versions, and 1.0.0-beta was the first 
 
 ## [Unreleased]
 
+### Added
+
+- **Narration and captions in Studio.** `voice.py` times an approved script to a finished recording. It reads word times from ElevenLabs or Whisper, or estimates them from pauses. It writes SRT and WebVTT, breaks the copy into measured single lines, sets them over a movie with an optional accent on the spoken word and keeps the score under the voice.
+
 ## [3.0.0]
 
 **Cinetic v3 brings motion design to coding agents.** Start with a brief. Studio helps the agent plan a sequence, animate the artwork, time it to music and check the export. You get a movie and an editable project.

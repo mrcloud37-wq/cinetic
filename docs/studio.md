@@ -18,6 +18,7 @@ Commands below assume you have cloned the repository. When working on a film, us
 | Carry a real selection, image boundary or measured transient into the next shot | [Type and effects](../skills/cinetic-studio/references/type-and-vfx.md) |
 | Check actual fonts, fit one quiet line, shape native controls and stabilize changing values | [Lettering](../skills/cinetic-studio/scripts/lettering.py) |
 | Audition a score, index recordings, find attacks, cut a phrase and keep credits | [Sound](../skills/cinetic-studio/scripts/sound.py) and [Rhythm](../skills/cinetic-studio/scripts/rhythm.py) |
+| Time an approved script to a voice take, export SRT or WebVTT, set captions over a movie and duck the score | [Narration and captions](../skills/cinetic-studio/references/tools.md#time-a-narration-and-its-captions) |
 | Make an audible frequency band drive a local gesture or a damped physical response | [Motion from a recording](../skills/cinetic-studio/references/type-and-vfx.md#let-a-sound-move-one-part) |
 | Compare scores at matched loudness, check mono or switch to effects alone with the picture in place | [Listening room](../skills/cinetic-studio/references/tools.md#listen-against-one-picture) |
 | Match a camera move, reveal part of a layer, compare music at equal loudness, resume and master | [Stage](../skills/cinetic-studio/scripts/stage.py) |

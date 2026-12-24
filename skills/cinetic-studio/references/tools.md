@@ -4,7 +4,7 @@ Run these in the film project. Substitute the absolute path to this skill’s `s
 
 For a brisk film start with the [effects and pace tools](effects.md). Use NumPy and OpenCV for the compositor and previews. The pace check uses NumPy, FFmpeg and ffprobe.
 
-Go directly to [source frames](tools.md#read-every-other-frame), [listening](tools.md#listen-against-one-picture), [the camera](tools.md#keep-the-camera-and-event-in-agreement), [lettering](tools.md#keep-type-sharp-through-a-camera-move), [rendering](tools.md#render-and-mix), [the script](tools.md#read-the-script-on-its-own), [transition examples](tools.md#choreograph-a-line-and-a-change-of-shape) or [a comparison](tools.md#compare-two-moments).
+Go directly to [source frames](tools.md#read-every-other-frame), [listening](tools.md#listen-against-one-picture), [the camera](tools.md#keep-the-camera-and-event-in-agreement), [lettering](tools.md#keep-type-sharp-through-a-camera-move), [narration and captions](tools.md#time-a-narration-and-its-captions), [rendering](tools.md#render-and-mix), [the script](tools.md#read-the-script-on-its-own), [transition examples](tools.md#choreograph-a-line-and-a-change-of-shape) or [a comparison](tools.md#compare-two-moments).
 
 ## Find a score and the right take
 
@@ -248,6 +248,38 @@ def tilt_art(canvas, source_size, area, box, opacity=1.0):
 ```
 
 Keep the same bounds for both draws. Apply an antialiased edge or rounded clip once to the finished group. For transparent sources, interpolate the two premultiplied samples in one shader and composite once. For a steep angle, use GPU derivatives and anisotropic filtering across the surface. Keep controls, live text and pointers separate and draw them at final resolution.
+
+## Time a narration and its captions
+
+Use `voice.py` when a voice leads the film or the brief asks for captions. Lock the copy first, then record it or generate it with a speech service. The tool works on the finished take and makes no network requests. Get permission before cloning a real voice. Record the service, voice and terms with the other credits.
+
+```sh
+python <S>/voice.py time script.txt audio/voice.wav --timing audio/voice.json --start 1.5 --fps 60 --frame 1080x1920 --font fonts/Regular.ttf --out work/captions
+python <S>/voice.py burn launch.mp4 work/captions/captions.json --font fonts/Regular.ttf --y .72 --accent FFD400 --out launch-captioned.mp4
+```
+
+`time` writes `captions.json`, `captions.srt` and `captions.vtt` to a new folder. The words always come from the approved script. Bracketed voice directions such as `[warmly]` stay off the screen. `--start` is the film time of the first sample in the take.
+
+**Ask for word times.** `--timing` reads ElevenLabs character alignment, ElevenLabs word lists and Whisper JSON with word timestamps. Request them together with the take. The command lists each place where the voice and the script disagree. Listen there, then fix the take or the copy. Without a timing file the tool fits the words to pauses in a dry recording and marks the result `estimated`. Expect errors of a tenth of a second or more inside a long phrase. Check every line by ear before delivery, or time the take properly for word accents. Separate words with spaces. Chinese, Japanese and Thai scripts need them added for this step.
+
+**Keep one line.** A line ends at punctuation or a pause where it can and stays on screen through short gaps. With `--font` its width is measured in the actual face against the caption safe area. Set `--words 3` for a quick social cut. A line reported as fast needs shorter copy or a slower read. Correct a break in `captions.json` by editing `lines`. Keep `parts` and `words` the same length and have `parts`, joined with spaces, match `text`.
+
+**Choose where the captions live.** Deliver the SRT or WebVTT when the player can show it. Use `burn` for a social cut that plays muted. It encodes the picture again and copies the sound. The input needs a constant frame rate and 8-bit Rec.709 color. Avoid captions that repeat a title already on screen. For a film rendered here, draw the same lines in the scene and skip the second encode. `voice.Captions(font, lines, frame=(1920, 1080)).draw(canvas, frame)` takes a Skia canvas and an integer frame.
+
+**Give the voice room.** `under` returns a music bed that stays down for each phrase and comes back in real rests. The voice itself is a `Cue` with its contact at the first sample.
+
+```python
+import json
+import stage as st
+import voice
+
+words = json.load(open("work/captions/captions.json", encoding="utf-8"))["words"]
+bed = voice.under("audio/score.mp3", .08, 40, words, offset=1.5, dip=11)
+read = st.Cue("audio/voice.wav", 90, 0, 0, 32.4, -3, "narration")  # Frame 90 is 1.5 s at 60 fps.
+st.finish("picture.mp4", "launch.mp4", 40, 60, bed=bed, cues=[read])
+```
+
+Listen on a phone speaker. Raise `dip` when a consonant disappears under the score.
 
 ## Render and mix
 

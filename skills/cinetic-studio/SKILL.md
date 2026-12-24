@@ -58,6 +58,8 @@ Audition several professionally produced tracks from allowed sources. Verify ter
 
 Time music, visual impulses and foley together from absolute seconds or beats. Bring a preparatory sound forward, let a movement peak lead a landing, give the main contact its own frequency space and leave some actions silent. Change the texture when the material changes. For a distinct moving source, [follow its projected position in stereo](references/tools.md#follow-the-picture-in-stereo). Use recorded layers where useful. Align the actual attack after trim, rate and processing. Verify both the isolated take and its relationship to the music. A short gap can make a tiny action land.
 
+**When a voice leads.** Lock the copy, record the take, then [time the narration and its captions](references/tools.md#time-a-narration-and-its-captions). Cut to the voice, keep the score under it and leave rests. Captions follow the approved words. Offer them for any film with speech.
+
 ## Build and test
 
 **Check pace on the rough cut.** [Run the tempo review](references/effects.md#review-the-weak-seconds) on a proxy before locking picture. Compare the weakest passage to the strongest at playback speed. Keep intentional breathing room. Tighten any accidental waits in the timeline and watch again. In an editor without the script, mark the longest unchanged compositions manually. Save a brief note of the decision in the project.
