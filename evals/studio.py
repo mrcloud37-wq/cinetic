@@ -321,6 +321,12 @@ def check_voice(root, cli, font):
     assert exact == voice.align(text, take, eleven)
     assert exact["source"] == "measured" and not exact["differences"]
 
+    # An early start inside a pause moves to the first sound.
+    early = {"words": [{"text": w, "start": a - (0.3 if w == "Drivers" else 0), "end": b}
+                       for w, a, b in truth]}
+    moved = voice.align(text, take, early)["words"][5]["start"]
+    assert abs(moved - truth[5][1]) < 0.03
+
     # The approved spelling stays on screen. Report a different, missing or extra word.
     rows = whisper["segments"][0]["words"]
     rows[0] = {**rows[0], "word": "Set"}
@@ -378,6 +384,18 @@ def check_voice(root, cli, font):
         count += 1
     movie.release()
     assert count == 210
+    # A Rec.601 source, common from video generators, keeps its matrix, tags and accent color.
+    old = root / "old.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(base), "-c", "copy", "-bsf:v",
+                    "h264_metadata=matrix_coefficients=6:colour_primaries=6:transfer_characteristics=6",
+                    str(old)], check=True)
+    cli("voice.py", "burn", "old.mp4", "captions/captions.json", "--font", font, "--out", "old-set.mp4",
+        "--color", "FF0000")
+    assert voice._probe(root / "old-set.mp4")[3] == ["smpte170m"] * 3
+    yuv = np.frombuffer(subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(root / "old-set.mp4"), "-frames:v", "1", "-vf",
+         f"select=eq(n\\,{saved[0]['first'] + 5})", "-f", "rawvideo", "-"]), np.uint8)
+    assert yuv[360 * 640 * 5 // 4:].max() > 215  # Red Cr is 240 in either matrix.
     for again in (("time", "copy.txt", "take.wav", "--out", "captions"),
                   ("burn", "grey.mp4", "captions/captions.json", "--font", font, "--out", "captioned.mp4")):
         p = subprocess.run([sys.executable, "-B", root / SKILL.name / "scripts/voice.py", *again],

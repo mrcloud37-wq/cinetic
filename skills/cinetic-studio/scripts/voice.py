@@ -129,13 +129,24 @@ def match(words, heard):
 
 
 def speech(samples, rate=16000, pause=0.14):
-    """Intervals of audible speech in seconds. Works best on a dry voice without music."""
+    """Intervals of audible speech in seconds. Works best on a dry voice without music.
+
+    Speech stands out from rumble and road noise above 1.2 kHz, so the level is read there.
+    The floor follows the background, since a scene can open louder than it ends.
+    """
     n = round(rate * HOP)
     x = np.asarray(samples, dtype=float)
-    x = np.pad(x, (0, -len(x) % n)).reshape(-1, n)
-    db = 10 * np.log10(np.mean(x * x, axis=1) + 1e-12)
-    loud, floor = np.percentile(db, 95), np.percentile(db, 5)
-    gate = max(loud - 32, min(floor + 9, loud - 12))
+    x = np.pad(x, (0, -len(x) % n + n)).copy()
+    frames = np.lib.stride_tricks.sliding_window_view(x, 2 * n)[::n] * np.hanning(2 * n)
+    freq = np.fft.rfftfreq(2 * n, 1 / rate)
+    power = np.abs(np.fft.rfft(frames)) ** 2
+
+    db = 10 * np.log10(power[:, freq >= 1200].sum(1) / n**2 + 1e-12)
+    loud = np.percentile(db, 95)
+    span = round(1 / HOP)
+    local = np.lib.stride_tricks.sliding_window_view(np.pad(db, span, mode="edge"), 2 * span + 1)
+    floor = np.percentile(local, 10, axis=1)
+    gate = np.maximum(loud - 32, np.minimum(floor + 9, loud - 12))
     edge = np.flatnonzero(np.diff(np.r_[False, db > gate, False]))
     runs = []
     for a, b in edge.reshape(-1, 2) * HOP:
@@ -144,6 +155,23 @@ def speech(samples, rate=16000, pause=0.14):
         else:
             runs.append([float(a), float(b)])
     return [r for r in runs if r[1] - r[0] >= 0.05]
+
+
+def tighten(words, times, runs):
+    """Move a phrase's first word to the sound. Recognizers often start it early, inside the pause."""
+    times = [list(t) for t in times]
+    for i, (a, b) in enumerate(times):
+        if i and a - times[i - 1][1] < 0.09:
+            continue
+        # The run under the end of the word is the voice. Anything before the pause is not.
+        onset = [r[0] for r in runs if a + 0.02 < r[0] <= b + 0.1 and r[1] > b]
+        if not onset:
+            continue
+        if b - onset[-1] >= 0.08:
+            times[i][0] = onset[-1]
+        elif i + 1 < len(times) and times[i + 1][1] - onset[-1] > 0.16:
+            times[i:i + 2] = _spread(words[i:i + 2], onset[-1], times[i + 1][1])
+    return times
 
 
 def estimate(words, runs):
@@ -188,6 +216,7 @@ def align(text, recording, timing=None):
         source = "measured"
         if times[-1][1] > length + 0.25:
             raise ValueError(f"The timing ends at {times[-1][1]:.2f}s, after the {length:.2f}s recording.")
+        times = tighten(words, times, speech(samples))
     rows = [{"text": w, "start": round(a, 4), "end": round(min(b, length), 4)}
             for w, (a, b) in zip(words, times)]
     return {"source": source, "words": rows, "differences": notes}
@@ -362,7 +391,7 @@ class Captions:
 def _probe(movie):
     raw = json.loads(sp.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
-        "stream=width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_read_packets,color_space:"
+        "stream=width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_read_packets,color_space,color_primaries,color_transfer:"
         "stream_side_data=rotation", "-of", "json", str(Path(movie).resolve())]))
     if not raw.get("streams"):
         raise ValueError("The file has no picture track.")
@@ -370,13 +399,17 @@ def _probe(movie):
     rate, mean = Fraction(v["r_frame_rate"]), Fraction(v["avg_frame_rate"])
     if not math.isclose(rate, mean, rel_tol=1e-3):
         raise ValueError("The frame rate varies. Conform the clip with ffmpeg -fps_mode cfr first.")
-    if v["pix_fmt"] not in ("yuv420p", "yuvj420p") or v.get("color_space", "unknown") not in (
-            "bt709", "unknown"):
-        raise ValueError("Use an 8-bit 4:2:0 Rec.709 picture. Convert HDR or other formats first.")
+    # Keep the source's own matrix and tags. Generated clips often carry Rec.601.
+    known = "bt709", "smpte170m", "bt470bg", "bt470m", "iec61966-2-1", "unknown"
+    color = [v.get(k, "unknown") for k in ("color_space", "color_primaries", "color_transfer")]
+    if v["pix_fmt"] not in ("yuv420p", "yuvj420p") or not set(color) <= set(known):
+        raise ValueError("Use an 8-bit 4:2:0 Rec.709 or Rec.601 picture. Convert HDR or other formats first.")
+    if color[0] == "unknown":
+        color = ["bt709"] * 3
     size = v["width"], v["height"]
     if any(int(s.get("rotation", 0)) % 180 for s in v.get("side_data_list", ())):
         size = size[::-1]
-    return size, rate, int(v["nb_read_packets"])
+    return size, rate, int(v["nb_read_packets"]), color
 
 
 def burn(movie, output, font, lines, fps, **style):
@@ -386,7 +419,7 @@ def burn(movie, output, font, lines, fps, **style):
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
-    size, rate, count = _probe(movie)
+    size, rate, count, color = _probe(movie)
     if not math.isclose(float(rate), fps, rel_tol=1e-4):
         raise ValueError(f"The movie runs at {float(rate):g} fps. The captions were timed at {fps:g}.")
     if not lines or lines[-1]["first"] >= count:
@@ -396,7 +429,9 @@ def burn(movie, output, font, lines, fps, **style):
     w, h = r - l, b - t
     info = sk.ImageInfo.Make(w, h, sk.kRGBA_8888_ColorType, sk.kUnpremul_AlphaType)
     output.parent.mkdir(parents=True, exist_ok=True)
-    tags = [x for k in ("colorspace", "color_primaries", "color_trc") for x in ("-" + k, "bt709")]
+    tags = [x for k, c in zip(("colorspace", "color_primaries", "color_trc"), color) if c != "unknown"
+            for x in ("-" + k, c)]
+    matrix = "bt709" if color[0] == "bt709" else "bt601"
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         pending = Path(tmp) / "captioned.mp4"
         p = sp.Popen([
@@ -404,7 +439,7 @@ def burn(movie, output, font, lines, fps, **style):
             "-f", "rawvideo", "-pix_fmt", "rgba", "-video_size", f"{w}x{h}", "-framerate", str(rate),
             "-i", "pipe:0", "-filter_complex",
             f"[0:v]scale=out_range=tv,format=yuv420p,setpts=PTS-STARTPTS[a];"
-            f"[1:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[b];"
+            f"[1:v]scale=out_color_matrix={matrix}:out_range=tv,format=yuva420p[b];"
             f"[a][b]overlay={l}:{t}:format=yuv420:eof_action=pass[v]",
             "-map", "[v]", "-map", "0:a?", "-c:a", "copy", "-r", str(rate), "-c:v", "libx264",
             "-threads", "4", "-preset", "medium", "-crf", "15", "-color_range", "tv", *tags,
